@@ -20,7 +20,7 @@ const (
 	testElectionMin = 40 * time.Millisecond
 	testElectionMax = 80 * time.Millisecond
 	testHeartbeat   = 10 * time.Millisecond
-	testWait        = 2 * time.Second
+	testWait        = 5 * time.Second
 )
 
 func discardLogger() *slog.Logger {

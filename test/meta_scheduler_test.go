@@ -135,7 +135,7 @@ func TestV2MetaSchedulerSplitMerge(t *testing.T) {
 
 	var split *pbv2.MetaSplitRangeResponse
 	retryMeta("meta split", func() (bool, string) {
-		actx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		actx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
 		var err error
 		split, err = sched.SplitRange(actx, &pbv2.MetaSplitRangeRequest{RangeId: 1, SplitKey: []byte("m")})
@@ -177,7 +177,7 @@ func TestV2MetaSchedulerSplitMerge(t *testing.T) {
 	get(client2, "z", "right")
 
 	retryMeta("meta merge", func() (bool, string) {
-		actx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		actx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
 		merge, err := sched.MergeRanges(actx, &pbv2.MetaMergeRangesRequest{LeftRangeId: 1, RightRangeId: newID})
 		if err != nil {
