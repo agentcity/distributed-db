@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"io"
 	"testing"
 	"time"
@@ -16,9 +15,7 @@ import (
 	"distributed-db/internal/metaserver"
 	pbv2 "distributed-db/internal/pb/v2"
 	"distributed-db/internal/raft"
-
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
+	"distributed-db/internal/v2client"
 )
 
 // snapshotStreamEntry is the on-wire NDJSON record written by the kvserver
@@ -100,13 +97,6 @@ func TestV2SnapshotChunkedCatchUp(t *testing.T) {
 		t.Fatalf("meta start: %v", err)
 	}
 	t.Cleanup(func() { _ = ms.Stop() })
-	metaCC, err := grpc.NewClient(metaAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatalf("meta dial: %v", err)
-	}
-	t.Cleanup(func() { _ = metaCC.Close() })
-	metaClient := pbv2.NewMetaServiceClient(metaCC)
-
 	addrs := []string{v2FreeAddr(t), v2FreeAddr(t), v2FreeAddr(t)}
 	nodes := make([]*v2Node, 0, len(addrs))
 	for i, addr := range addrs {
@@ -170,6 +160,13 @@ func TestV2SnapshotChunkedCatchUp(t *testing.T) {
 		value []byte
 		ts    uint64
 	}
+	// Write through the real client so it follows the current range leader and
+	// retries redirects after the stopped follower changes the replica set.
+	writeClient, err := v2client.New(metaAddr, addrs)
+	if err != nil {
+		t.Fatalf("write client: %v", err)
+	}
+	t.Cleanup(func() { _ = writeClient.Close() })
 	put := func(key string, size int) kvWrite {
 		t.Helper()
 		value := make([]byte, size)
@@ -179,35 +176,22 @@ func TestV2SnapshotChunkedCatchUp(t *testing.T) {
 			sum := sha256.Sum256(seed[:])
 			off += copy(value[off:], sum[:])
 		}
-		var lastErr string
+		var lastErr error
 		for attempt := 0; attempt < 10; attempt++ {
-			// A slow CI runner can elect a new leader between v2WaitLeader and
-			// the next write. Re-resolve the leader and retry the transaction
-			// instead of failing the snapshot scenario on a transient
-			// "not leader" response.
-			leader = v2WaitLeader(t, nodes)
-			r, err := metaClient.AllocTS(ctx, &pbv2.AllocTSRequest{Count: 2})
-			if err != nil {
-				t.Fatalf("ts: %v", err)
+			actx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			txn, err := writeClient.Begin(actx)
+			if err == nil {
+				txn.Set([]byte(key), value)
+				err = txn.Commit(actx)
 			}
-			pr, err := leader.client.Prewrite(ctx, &pbv2.PrewriteRequest{
-				StartTs: r.Start, Primary: []byte(key),
-				Mutations: []*pbv2.Mutation{{Key: []byte(key), Value: value}},
-			})
-			if err == nil && pr.GetSuccess() {
-				cr, cerr := leader.client.Commit(ctx, &pbv2.CommitRequest{
-					StartTs: r.Start, CommitTs: r.Start + 1, Keys: [][]byte{[]byte(key)},
-				})
-				if cerr == nil && cr.GetSuccess() {
-					return kvWrite{key: []byte(key), value: value, ts: r.Start + 1}
-				}
-				lastErr = fmt.Sprintf("commit: %v %+v", cerr, cr)
-			} else {
-				lastErr = fmt.Sprintf("prewrite: %v %+v", err, pr)
+			cancel()
+			if err == nil {
+				return kvWrite{key: []byte(key), value: value, ts: txn.CommitTS()}
 			}
-			time.Sleep(150 * time.Millisecond)
+			lastErr = err
+			time.Sleep(100 * time.Millisecond)
 		}
-		t.Fatalf("write %s after retries: %s", key, lastErr)
+		t.Fatalf("write %s: %v", key, lastErr)
 		return kvWrite{}
 	}
 
@@ -218,6 +202,7 @@ func TestV2SnapshotChunkedCatchUp(t *testing.T) {
 		writes = append(writes, put("chunk-key-"+string(rune('a'+i)), 400<<10))
 	}
 
+	leader = v2WaitLeader(t, nodes)
 	meta, err := leader.srv.Raft().SnapshotToStore()
 	if err != nil {
 		t.Fatalf("SnapshotToStore: %v", err)
