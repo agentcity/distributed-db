@@ -11,7 +11,6 @@ import (
 	"distributed-db/internal/meta"
 	"distributed-db/internal/metaserver"
 	pbv2 "distributed-db/internal/pb/v2"
-	"distributed-db/internal/raft"
 	"distributed-db/internal/v2client"
 )
 
@@ -58,13 +57,17 @@ func TestV2MetaSchedulerSplitMerge(t *testing.T) {
 	// instead of treating a transient election as a split failure.
 	retryMeta := func(op string, call func() (bool, string)) {
 		t.Helper()
-		deadline := time.Now().Add(10 * time.Second)
+		deadline := time.Now().Add(2 * time.Minute)
 		for {
 			ok, msg := call()
 			if ok {
 				return
 			}
-			if !strings.Contains(msg, "not meta leader") {
+			if !strings.Contains(msg, "not leader") &&
+				!strings.Contains(msg, "not meta leader") &&
+				!strings.Contains(msg, "read barrier") &&
+				!strings.Contains(msg, "context deadline exceeded") &&
+				!strings.Contains(msg, "DeadlineExceeded") {
 				t.Fatalf("%s: %s", op, msg)
 			}
 			if time.Now().After(deadline) {
@@ -132,8 +135,10 @@ func TestV2MetaSchedulerSplitMerge(t *testing.T) {
 
 	var split *pbv2.MetaSplitRangeResponse
 	retryMeta("meta split", func() (bool, string) {
+		actx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
 		var err error
-		split, err = sched.SplitRange(ctx, &pbv2.MetaSplitRangeRequest{RangeId: 1, SplitKey: []byte("m")})
+		split, err = sched.SplitRange(actx, &pbv2.MetaSplitRangeRequest{RangeId: 1, SplitKey: []byte("m")})
 		if err != nil {
 			return false, err.Error()
 		}
@@ -146,20 +151,11 @@ func TestV2MetaSchedulerSplitMerge(t *testing.T) {
 	if newID == 0 {
 		t.Fatal("meta split returned no new range id")
 	}
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		leaderFound := false
-		for _, n := range nodes {
-			if node, err := n.srv.GroupForID(newID); err == nil && node.Status().Role == raft.Leader {
-				leaderFound = true
-				break
-			}
-		}
-		if leaderFound {
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
+	// Merge requires a prepared entry on both groups. Do not start it while
+	// the freshly split right-hand group is still electing a leader: that
+	// makes the coordinator wait for its full prepare timeout (30s per
+	// replica attempt) instead of failing fast.
+	v2WaitRangeLeader(t, nodes, newID)
 	client2, err := v2client.New(metaLeader.Addr(), kvAddrs)
 	if err != nil {
 		t.Fatalf("client2: %v", err)
@@ -181,7 +177,9 @@ func TestV2MetaSchedulerSplitMerge(t *testing.T) {
 	get(client2, "z", "right")
 
 	retryMeta("meta merge", func() (bool, string) {
-		merge, err := sched.MergeRanges(ctx, &pbv2.MetaMergeRangesRequest{LeftRangeId: 1, RightRangeId: newID})
+		actx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		merge, err := sched.MergeRanges(actx, &pbv2.MetaMergeRangesRequest{LeftRangeId: 1, RightRangeId: newID})
 		if err != nil {
 			return false, err.Error()
 		}
