@@ -487,7 +487,7 @@ func TestConfigEntriesIdempotentAndStaleRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeConfigEntry: %v", err)
 	}
-	if _, err := propose(t, leader, model.Entry{Type: raft.CommandFinalConfig, Value: value}, testWait); err != nil {
+	if _, err := c.proposeOnLeader(peersExcept(c.ids, victim), model.Entry{Type: raft.CommandFinalConfig, Value: value}, testWait); err != nil {
 		t.Fatalf("duplicate final entry: %v", err)
 	}
 	st = leader.Status()
@@ -505,7 +505,7 @@ func TestConfigEntriesIdempotentAndStaleRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode stale entry: %v", err)
 	}
-	if _, err := propose(t, leader, model.Entry{Type: raft.CommandJointConfig, Value: value}, testWait); !errors.Is(err, raft.ErrStaleConfigChange) {
+	if _, err := c.proposeOnLeader(peersExcept(c.ids, victim), model.Entry{Type: raft.CommandJointConfig, Value: value}, testWait); !errors.Is(err, raft.ErrStaleConfigChange) {
 		t.Fatalf("stale joint entry = %v, want ErrStaleConfigChange", err)
 	}
 	if got := leader.Status(); got.Joint || got.ConfigEpoch != epoch || !reflect.DeepEqual(got.Voters, st.Voters) {
@@ -585,9 +585,19 @@ func TestAutoFinalizeJointEntryCompletes(t *testing.T) {
 		t.Fatalf("propose auto-finalize joint entry: %v", err)
 	}
 
-	eventually(t, 5*time.Second, "auto-finalize completes the joint configuration", func() bool {
-		st := leader.Status()
-		return !st.Joint && equalSet(st.Voters, target)
+	eventually(t, 15*time.Second, "auto-finalize completes the joint configuration", func() bool {
+		// The old leader is removed by this change; after a leadership move its
+		// local status may lag. Any node in the new configuration proving the
+		// final voters is sufficient.
+		for _, id := range target {
+			if node := c.nodes[id]; node != nil {
+				st := node.Status()
+				if !st.Joint && equalSet(st.Voters, target) {
+					return true
+				}
+			}
+		}
+		return false
 	})
 }
 

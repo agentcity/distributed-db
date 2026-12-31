@@ -341,6 +341,29 @@ func propose(t *testing.T, n *raft.Node, cmd model.Entry, timeout time.Duration)
 	return n.Propose(ctx, cmd)
 }
 
+// proposeOnLeader proposes to whichever node currently leads ids and retries
+// only on ErrNotLeader. Unlike proposeWithRetry it returns application errors
+// (for example ErrStaleConfigChange) so callers can assert them.
+func (c *testCluster) proposeOnLeader(ids []string, cmd model.Entry, timeout time.Duration) (uint64, error) {
+	c.t.Helper()
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		leader, _ := c.waitLeader(ids, time.Until(deadline))
+		remaining := time.Until(deadline)
+		if remaining > testWait {
+			remaining = testWait
+		}
+		index, err := propose(c.t, leader, cmd, remaining)
+		if err == nil || !errors.Is(err, raft.ErrNotLeader) {
+			return index, err
+		}
+		lastErr = err
+		time.Sleep(5 * time.Millisecond)
+	}
+	return 0, lastErr
+}
+
 // proposeWithRetry proposes to whichever node is currently leader among ids,
 // re-waiting for an election if the leader steps down before committing. The
 // put/delete test commands are idempotent, so an ambiguous timeout is safe to

@@ -180,7 +180,7 @@ func TestV2SnapshotChunkedCatchUp(t *testing.T) {
 			off += copy(value[off:], sum[:])
 		}
 		var lastErr string
-		for attempt := 0; attempt < 3; attempt++ {
+		for attempt := 0; attempt < 10; attempt++ {
 			// A slow CI runner can elect a new leader between v2WaitLeader and
 			// the next write. Re-resolve the leader and retry the transaction
 			// instead of failing the snapshot scenario on a transient
@@ -205,7 +205,7 @@ func TestV2SnapshotChunkedCatchUp(t *testing.T) {
 			} else {
 				lastErr = fmt.Sprintf("prewrite: %v %+v", err, pr)
 			}
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 		}
 		t.Fatalf("write %s after retries: %s", key, lastErr)
 		return kvWrite{}
