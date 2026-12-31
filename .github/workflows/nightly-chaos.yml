@@ -64,6 +64,15 @@ jobs:
 
       # Keep logs and the CSV/Markdown summary even when a round fails or the
       # job times out in a step.
+      - name: Annotate failed chaos tests
+        if: failure()
+        shell: bash
+        run: |
+          grep -R -h -E '^--- FAIL:' artifacts/chaos/ || true
+          while IFS= read -r line; do
+            echo "::error title=Nightly failure::$line"
+          done < <(grep -R -h -E '^--- FAIL:' artifacts/chaos/ || true)
+
       - name: Upload chaos artifacts
         if: always()
         uses: actions/upload-artifact@v4
