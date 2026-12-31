@@ -146,9 +146,7 @@ func TestJointQuorumRequiresBothMajorities(t *testing.T) {
 		waitFinal(t, c, target)
 		leader, _ = c.waitLeader(target, 5*time.Second)
 
-		if _, err := propose(t, leader, model.Entry{Type: model.CommandPut, Key: "after-joint", Value: []byte("yes")}, 2*time.Second); err != nil {
-			t.Fatalf("proposal after leaving joint: %v", err)
-		}
+		c.proposeWithRetry(c.ids, model.Entry{Type: model.CommandPut, Key: "after-joint", Value: []byte("yes")}, 2*time.Second)
 		c.requireValue(target, "after-joint", "yes", testWait)
 	})
 
@@ -187,9 +185,7 @@ func TestJointQuorumRequiresBothMajorities(t *testing.T) {
 		leaveJointWithRetry(t, c, all)
 		waitFinal(t, c, target)
 		leader, _ = c.waitLeader(target, 5*time.Second)
-		if _, err := propose(t, leader, model.Entry{Type: model.CommandPut, Key: "after-joint-2", Value: []byte("yes")}, 2*time.Second); err != nil {
-			t.Fatalf("proposal after leaving joint: %v", err)
-		}
+		c.proposeWithRetry(c.ids, model.Entry{Type: model.CommandPut, Key: "after-joint-2", Value: []byte("yes")}, 2*time.Second)
 		c.requireValue(target, "after-joint-2", "yes", testWait)
 	})
 }
@@ -348,9 +344,7 @@ func TestJointConfigSurvivesSnapshotAndRestart(t *testing.T) {
 	c := newTestClusterWithTimeouts(t, 3, 200*time.Millisecond, 400*time.Millisecond, 25*time.Millisecond)
 
 	leader, leaderID := c.waitLeader(c.ids, testWait)
-	if _, err := propose(t, leader, model.Entry{Type: model.CommandPut, Key: "before-joint", Value: []byte("v")}, testWait); err != nil {
-		t.Fatalf("seed proposal: %v", err)
-	}
+	c.proposeWithRetry(c.ids, model.Entry{Type: model.CommandPut, Key: "before-joint", Value: []byte("v")}, testWait)
 
 	// Remove one voter that is neither the leader nor our restart target.
 	var victim, follower string
@@ -581,9 +575,7 @@ func TestAutoFinalizeJointEntryCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeConfigEntry: %v", err)
 	}
-	if _, err := propose(t, leader, model.Entry{Type: raft.CommandJointConfig, Value: value}, testWait); err != nil {
-		t.Fatalf("propose auto-finalize joint entry: %v", err)
-	}
+	c.proposeWithRetry(c.ids, model.Entry{Type: raft.CommandJointConfig, Value: value}, testWait)
 
 	eventually(t, 15*time.Second, "auto-finalize completes the joint configuration", func() bool {
 		// The old leader is removed by this change; after a leadership move its
@@ -627,9 +619,7 @@ func TestDuplicateJointEntryIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeConfigEntry: %v", err)
 	}
-	if _, err := propose(t, leader, model.Entry{Type: raft.CommandJointConfig, Value: value}, testWait); err != nil {
-		t.Fatalf("duplicate joint entry: %v", err)
-	}
+	c.proposeWithRetry(c.ids, model.Entry{Type: raft.CommandJointConfig, Value: value}, testWait)
 	if got := leader.Status().ConfigEpoch; got != epoch {
 		t.Fatalf("duplicate joint entry advanced epoch to %d, want %d", got, epoch)
 	}

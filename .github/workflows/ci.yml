@@ -16,7 +16,19 @@ jobs:
           cache: true
       - run: go mod download
       - run: go vet ./...
-      - run: go test -race ./...
+      - name: Run go test -race ./...
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -race ./... 2>&1 | tee /tmp/go-test.log
+      - name: Annotate failed tests
+        if: failure()
+        shell: bash
+        run: |
+          grep -E '^--- FAIL:' /tmp/go-test.log || true
+          while IFS= read -r line; do
+            echo "::error title=Test failure::$line"
+          done < <(grep -E '^--- FAIL:' /tmp/go-test.log || true)
       - run: go build ./...
 
   joint-stress:
