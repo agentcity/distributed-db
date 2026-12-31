@@ -4,6 +4,12 @@ on:
   schedule:
     # Daily at 02:30 UTC.
     - cron: "30 2 * * *"
+  # Validate the nightly harness when the harness itself changes.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/nightly-chaos.yml"
+      - "scripts/nightly-chaos.sh"
   workflow_dispatch:
     inputs:
       rounds:
